@@ -11,6 +11,7 @@ PyYAML
 SQLAlchemy>=2
 alembic
 httpx
+argon2-cffi     # Argon2id password hashing (user accounts)
 
 # --- analytics / ML ---
 numpy
@@ -39,4 +40,5 @@ psutil          # launcher: lists network adapters for --lan
 
 # --- testing / load testing ---
 pytest
+hypothesis      # property-based tests (tests/property)
 locust

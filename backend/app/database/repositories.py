@@ -6,24 +6,34 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import Select, and_, func, or_, select, update
+from sqlalchemy import Select, Text, and_, cast, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.database.models import (
+    AIEvaluation,
     ActuatorEvent,
     Alert,
     AuditEvent,
+    AuthEvent,
+    AuthSession,
     ConfigVersion,
     ControlProposal,
     Dataset,
     Device,
+    EventLog,
     MLModel,
+    ParameterAdjustment,
     Prediction,
+    Preset,
     RuntimeState,
     SensorDefinition,
+    Simulation,
+    SimulationParameter,
     SystemEvent,
     Telemetry,
     TrainingJob,
+    User,
+    UserPreference,
     utcnow,
 )
 
@@ -386,3 +396,336 @@ class MLRepository:
             .values(status="failed", error="interrupted by backend restart", finished_at=utcnow())
         )
         return int(res.rowcount or 0)
+
+    def evaluations(self, candidate_model_id: str | None = None, limit: int = 100) -> Sequence[AIEvaluation]:
+        stmt = select(AIEvaluation)
+        if candidate_model_id:
+            stmt = stmt.where(AIEvaluation.candidate_model_id == candidate_model_id)
+        return self.s.execute(stmt.order_by(AIEvaluation.created_at.desc()).limit(limit)).scalars().all()
+
+    def latest_evaluation(self, candidate_model_id: str) -> AIEvaluation | None:
+        rows = self.evaluations(candidate_model_id, limit=1)
+        return rows[0] if rows else None
+
+    def add_evaluation(self, ev: AIEvaluation) -> None:
+        self.s.add(ev)
+
+    def active_models(self, name: str) -> Sequence[MLModel]:
+        stmt = select(MLModel).where(MLModel.name == name, MLModel.deployment_status == "active")
+        return self.s.execute(stmt).scalars().all()
+
+
+class UserRepository:
+    def __init__(self, s: Session):
+        self.s = s
+
+    def get(self, user_id: str) -> User | None:
+        return self.s.get(User, user_id)
+
+    def by_username(self, username: str) -> User | None:
+        stmt = select(User).where(func.lower(User.username) == username.lower())
+        return self.s.execute(stmt).scalars().first()
+
+    def by_email(self, email: str) -> User | None:
+        stmt = select(User).where(func.lower(User.email) == email.lower())
+        return self.s.execute(stmt).scalars().first()
+
+    def by_identifier(self, identifier: str) -> User | None:
+        """Username or email, case-insensitive."""
+        ident = identifier.lower()
+        stmt = select(User).where(or_(func.lower(User.username) == ident, func.lower(User.email) == ident))
+        return self.s.execute(stmt).scalars().first()
+
+    def all(self) -> Sequence[User]:
+        return self.s.execute(select(User).order_by(User.created_at.asc())).scalars().all()
+
+    def count(self) -> int:
+        return int(self.s.execute(select(func.count(User.id))).scalar_one())
+
+    def active_admin_count(self) -> int:
+        stmt = select(func.count(User.id)).where(User.role == "admin", User.active.is_(True))
+        return int(self.s.execute(stmt).scalar_one())
+
+    def add(self, user: User) -> None:
+        self.s.add(user)
+
+    def preference(self, user_id: str) -> UserPreference | None:
+        return self.s.get(UserPreference, user_id)
+
+    def set_language(self, user_id: str, language: str) -> UserPreference:
+        row = self.preference(user_id)
+        if row is None:
+            row = UserPreference(user_id=user_id, language=language, updated_at=utcnow())
+            self.s.add(row)
+        else:
+            row.language = language
+            row.updated_at = utcnow()
+        return row
+
+
+class SessionRepository:
+    def __init__(self, s: Session):
+        self.s = s
+
+    def add(self, row: AuthSession) -> None:
+        self.s.add(row)
+
+    def by_digest(self, token_sha256: str) -> AuthSession | None:
+        stmt = select(AuthSession).where(AuthSession.token_sha256 == token_sha256)
+        return self.s.execute(stmt).scalars().first()
+
+    def revoke(self, token_sha256: str) -> int:
+        res = self.s.execute(
+            update(AuthSession)
+            .where(AuthSession.token_sha256 == token_sha256, AuthSession.revoked_at.is_(None))
+            .values(revoked_at=utcnow())
+        )
+        return int(res.rowcount or 0)
+
+    def revoke_for_user(self, user_id: str, except_digest: str | None = None) -> int:
+        stmt = update(AuthSession).where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
+        if except_digest:
+            stmt = stmt.where(AuthSession.token_sha256 != except_digest)
+        res = self.s.execute(stmt.values(revoked_at=utcnow()))
+        return int(res.rowcount or 0)
+
+
+class AuthEventRepository:
+    def __init__(self, s: Session):
+        self.s = s
+
+    def add(self, ev: AuthEvent) -> None:
+        self.s.add(ev)
+
+    def list(self, limit: int, before: datetime | None = None) -> Sequence[AuthEvent]:
+        stmt = select(AuthEvent)
+        if before:
+            stmt = stmt.where(AuthEvent.timestamp < before)
+        return self.s.execute(stmt.order_by(AuthEvent.timestamp.desc(), AuthEvent.id.desc()).limit(limit)).scalars().all()
+
+    def attempts_for_user(self, user_id: str, since: datetime, results: Sequence[str]) -> Sequence[AuthEvent]:
+        """Sign-in events of one account with a result in ``results``, oldest first."""
+        stmt = (
+            select(AuthEvent)
+            .where(AuthEvent.user_id == user_id, AuthEvent.timestamp >= since, AuthEvent.result.in_(results))
+            .order_by(AuthEvent.timestamp.asc(), AuthEvent.id.asc())
+        )
+        return self.s.execute(stmt).scalars().all()
+
+    def recent_for_identifier(self, identifier: str, since: datetime) -> Sequence[AuthEvent]:
+        stmt = (
+            select(AuthEvent)
+            .where(func.lower(AuthEvent.identifier) == identifier.lower(), AuthEvent.timestamp >= since)
+            .order_by(AuthEvent.timestamp.asc())
+        )
+        return self.s.execute(stmt).scalars().all()
+
+
+class SimulationRepository:
+    def __init__(self, s: Session):
+        self.s = s
+
+    def get(self, sim_id: str) -> Simulation | None:
+        return self.s.get(Simulation, sim_id)
+
+    def by_display_id(self, display_id: str) -> Simulation | None:
+        stmt = select(Simulation).where(Simulation.display_id == display_id)
+        return self.s.execute(stmt).scalars().first()
+
+    def add(self, sim: Simulation, parameters: list[SimulationParameter] | None = None) -> None:
+        self.s.add(sim)
+        self.s.flush()
+        for p in parameters or []:
+            p.simulation_id = sim.id
+            self.s.add(p)
+
+    def active(self) -> Simulation | None:
+        stmt = select(Simulation).where(Simulation.status.in_(("running", "paused")))
+        return self.s.execute(stmt.order_by(Simulation.started_at.desc())).scalars().first()
+
+    def list(
+        self,
+        owner_id: str | None = None,
+        status: str | None = None,
+        display_id_like: str | None = None,
+        limit: int = 100,
+        before: datetime | None = None,
+    ) -> Sequence[Simulation]:
+        stmt = select(Simulation)
+        if owner_id:
+            stmt = stmt.where(Simulation.owner_id == owner_id)
+        if status:
+            stmt = stmt.where(Simulation.status == status)
+        if display_id_like:
+            stmt = stmt.where(Simulation.display_id.ilike(f"%{display_id_like}%"))
+        if before:
+            stmt = stmt.where(Simulation.started_at < before)
+        return self.s.execute(stmt.order_by(Simulation.started_at.desc()).limit(limit)).scalars().all()
+
+    def max_display_number(self) -> int:
+        """Highest numeric suffix of `SIM-NNNN` identifiers (0 when none)."""
+        best = 0
+        for (did,) in self.s.execute(select(Simulation.display_id)).all():
+            tail = did.split("-", 1)[-1]
+            if tail.isdigit():
+                best = max(best, int(tail))
+        return best
+
+    def mark_interrupted(self, reason: str) -> int:
+        res = self.s.execute(
+            update(Simulation)
+            .where(Simulation.status.in_(("running", "paused")))
+            .values(status="interrupted", ended_at=utcnow(), termination_reason=reason)
+        )
+        return int(res.rowcount or 0)
+
+    def parameters(self, sim_id: str) -> Sequence[SimulationParameter]:
+        stmt = (
+            select(SimulationParameter)
+            .where(SimulationParameter.simulation_id == sim_id)
+            .order_by(SimulationParameter.id.asc())
+        )
+        return self.s.execute(stmt).scalars().all()
+
+    def add_adjustment(self, adj: ParameterAdjustment) -> None:
+        self.s.add(adj)
+
+    def adjustments(self, sim_id: str, limit: int = 500) -> Sequence[ParameterAdjustment]:
+        stmt = (
+            select(ParameterAdjustment)
+            .where(ParameterAdjustment.simulation_id == sim_id)
+            .order_by(ParameterAdjustment.created_at.asc(), ParameterAdjustment.id.asc())
+            .limit(limit)
+        )
+        return self.s.execute(stmt).scalars().all()
+
+    def telemetry(
+        self, sim_id: str, measurement_key: str | None = None, limit: int = 20000
+    ) -> Sequence[Telemetry]:
+        stmt = select(Telemetry).where(Telemetry.simulation_id == sim_id)
+        if measurement_key:
+            stmt = stmt.where(Telemetry.measurement_key == measurement_key)
+        return self.s.execute(stmt.order_by(Telemetry.ts.asc()).limit(limit)).scalars().all()
+
+
+class PresetRepository:
+    def __init__(self, s: Session):
+        self.s = s
+
+    def add(self, preset: Preset) -> None:
+        self.s.add(preset)
+
+    def get(self, preset_id: str) -> Preset | None:
+        return self.s.get(Preset, preset_id)
+
+    def list(self, limit: int = 200) -> Sequence[Preset]:
+        return self.s.execute(select(Preset).order_by(Preset.created_at.desc()).limit(limit)).scalars().all()
+
+    def list_for_user(self, user_id: str, limit: int = 200) -> Sequence[Preset]:
+        stmt = select(Preset).where(Preset.created_by == user_id)
+        return self.s.execute(stmt.order_by(Preset.created_at.desc(), Preset.name.asc()).limit(limit)).scalars().all()
+
+    def by_name_for_user(self, user_id: str, name: str) -> Preset | None:
+        """Preset of ``user_id`` whose name equals ``name`` case-insensitively."""
+        stmt = select(Preset).where(Preset.created_by == user_id, func.lower(Preset.name) == name.lower())
+        return self.s.execute(stmt).scalars().first()
+
+
+class EventLogRepository:
+    """Append and read only; the table rejects UPDATE/DELETE at the database level."""
+
+    def __init__(self, s: Session):
+        self.s = s
+
+    def add(self, row: EventLog) -> None:
+        self.s.add(row)
+
+    def search(
+        self,
+        *,
+        simulation_id: str | None = None,
+        user_id: str | None = None,
+        category: str | None = None,
+        severity: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        before_id: int | None = None,
+        limit: int = 200,
+        ascending: bool = False,
+    ) -> Sequence[EventLog]:
+        stmt = select(EventLog)
+        if simulation_id:
+            stmt = stmt.where(EventLog.simulation_id == simulation_id)
+        if user_id:
+            stmt = stmt.where(EventLog.user_id == user_id)
+        if category:
+            stmt = stmt.where(EventLog.category == category)
+        if severity:
+            stmt = stmt.where(EventLog.severity == severity)
+        if start:
+            stmt = stmt.where(EventLog.timestamp >= start)
+        if end:
+            stmt = stmt.where(EventLog.timestamp <= end)
+        if before_id is not None:
+            stmt = stmt.where(EventLog.id < before_id)
+        order = (EventLog.timestamp.asc(), EventLog.id.asc()) if ascending else (
+            EventLog.timestamp.desc(), EventLog.id.desc())
+        return self.s.execute(stmt.order_by(*order).limit(limit)).scalars().all()
+
+    def query(
+        self,
+        *,
+        simulation_id: str | None = None,
+        user_ids: Sequence[str] | None = None,
+        categories: Sequence[str] | None = None,
+        severities: Sequence[str] | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        text: str | None = None,
+        cursor: tuple[datetime, int] | None = None,
+        limit: int = 1000,
+    ) -> Sequence[EventLog]:
+        """Newest first by (timestamp, id); ``cursor`` is the last row of the previous page.
+
+        ``text`` matches (case-insensitively, wildcards escaped) the description key, the
+        serialised parameters, the result and the linked simulation's display id.
+        """
+        stmt = select(EventLog)
+        if simulation_id:
+            stmt = stmt.where(EventLog.simulation_id == simulation_id)
+        if user_ids is not None:
+            stmt = stmt.where(EventLog.user_id.in_(list(user_ids)))
+        if categories:
+            stmt = stmt.where(EventLog.category.in_(list(categories)))
+        if severities:
+            stmt = stmt.where(EventLog.severity.in_(list(severities)))
+        if start:
+            stmt = stmt.where(EventLog.timestamp >= start)
+        if end:
+            stmt = stmt.where(EventLog.timestamp <= end)
+        if text:
+            escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            sim_ids = select(Simulation.id).where(Simulation.display_id.ilike(pattern, escape="\\"))
+            stmt = stmt.where(or_(
+                EventLog.description_key.ilike(pattern, escape="\\"),
+                cast(EventLog.params_json, Text).ilike(pattern, escape="\\"),
+                EventLog.result.ilike(pattern, escape="\\"),
+                EventLog.simulation_id.in_(sim_ids),
+            ))
+        if cursor is not None:
+            ts, row_id = cursor
+            stmt = stmt.where(or_(EventLog.timestamp < ts, and_(EventLog.timestamp == ts, EventLog.id < row_id)))
+        order = (EventLog.timestamp.desc(), EventLog.id.desc())
+        return self.s.execute(stmt.order_by(*order).limit(limit)).scalars().all()
+
+    def counts_by_simulation(self, simulation_ids: Sequence[str]) -> dict[str, int]:
+        if not simulation_ids:
+            return {}
+        stmt = (select(EventLog.simulation_id, func.count(EventLog.id))
+                .where(EventLog.simulation_id.in_(list(simulation_ids)))
+                .group_by(EventLog.simulation_id))
+        return {sid: int(n) for sid, n in self.s.execute(stmt).all()}
+
+    def count(self) -> int:
+        return int(self.s.execute(select(func.count(EventLog.id))).scalar_one())

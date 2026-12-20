@@ -67,7 +67,13 @@ class IngestionService:
                            session=session)
 
     # -------------------------------------------------------------------------------
-    def ingest(self, payload: TelemetryIn, received_at: datetime | None = None) -> IngestResult:
+    def ingest(self, payload: TelemetryIn, received_at: datetime | None = None,
+               simulation_id: str | None = None) -> IngestResult:
+        """Validate and store one telemetry message.
+
+        ``simulation_id`` is set only by the backend-hosted simulation engine (never taken
+        from the wire payload) and links every stored reading to that simulation.
+        """
         cfg = self.config
         received = received_at or utcnow()
         device_def = cfg.device(payload.device_id)
@@ -129,7 +135,7 @@ class IngestionService:
                     device_timestamp=r.device_timestamp or payload.device_timestamp, received_at=received,
                     timestamp_status=r_status, quality=n.quality, valid=n.valid, source=payload.source,
                     boot_id=payload.boot_id, sequence_number=payload.sequence_number,
-                    detail=(r.detail or n.detail),
+                    detail=(r.detail or n.detail), simulation_id=simulation_id,
                 ))
                 source_key = f"sensor:{r.sensor_id}"
                 if n.valid:

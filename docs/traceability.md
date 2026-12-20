@@ -35,6 +35,16 @@ Source key: **P** = presentation, **S** = supplied software list, **MP** = maste
 | Simulator with scenarios and seeds | MP §13 | `simulator/` | `tools/e2e_demo.py` |
 | Docker Compose | S | `deployment/` | **not run** (Docker not installed) |
 | Postman, load test | S | `postman/collection.json`, `tests/performance/locustfile.py` | not run in this session |
-| Authentication for control | MP §14 | `api/deps.py` (bearer / device tokens) | EA: token auth suits the prototype; disabled when no tokens are set |
+| Authentication for control | MP §14 | superseded by user accounts and sessions (below); device tokens unchanged in `api/deps.py` | see rows below |
+| Sign-in, roles, sessions, lockout, login history (spec Req 1-6) | **U** (platform enhancement spec `ooc-platform-enhancement`) | `services/auth_service.py`, `auth/policy.py`, `api/auth_routes.py`, `api/deps.py`, `main.py` middleware, `frontend/src/pages/Login.tsx` | `backend/tests` (auth, policy and API tests by the auth track); property tests listed in the spec's tasks.md are partly optional and not all written |
+| First administrator, no default account (Req 5) | spec | `app/cli.py`, `services/bootstrap.py`, `tools/launch.py` (`offer_first_admin`) | `test_launcher.py` (user counting); CLI/bootstrap unit tests are spec task 2.11 |
+| English / Telugu / Hindi (Req 7, 8) | spec | `frontend/src/i18n/`, `frontend/src/main.tsx` fonts | frontend key-parity test; **Telugu and Hindi are machine-provided, native review pending** |
+| New simulation, validation, presets (Req 9-11) | spec | `simulation/validator.py`, `services/simulation_service.py`, `api/simulation_routes.py`, `pages/NewSimulation.tsx` | spec property tests 13-17 partly written, see implementation report |
+| Backend-hosted engine, live series (Req 12, 13) | spec | `simulation/engine.py`, `simulation/series.py`, `pages/LiveMonitoring.tsx` | see implementation report |
+| Event log, history, CSV export (Req 23, 24) | spec | `services/event_log.py`, `services/event_log_query.py`, `api/event_log_routes.py`, `pages/EventHistory.tsx` | see implementation report |
+| Model registry / comparison / deploy / rollback (Req 16-18) | spec | `services/model_registry.py`, `ml/comparison.py`; routes pending | see implementation report |
+| Launcher: hosted engine default, `/health` detection, bootstrap offer, DB backup (Req 26.6, 28.1-28.3, 5.6) | spec | `tools/launch.py`, `start.cmd`, `start.sh` | `backend/tests/test_launcher.py` (backup, rotation, migration detection) |
+| Authenticated site check (Req 28.3) | spec | `tools/check_site.py` | `test_launcher.py::test_newest_point_age`; live run by hand |
+| Not-a-medical-device notice, provisional ranges (Req 27) | spec | `GET /public/info`, login page, `config/demo.yaml`, `docs/safety-and-validation.md` | n/a |
 | SQLite default, swappable | S, MP §11 | `database/base.py`, repositories | EA: chosen because no team preference was given |
 | Budget "around 5000cha" | P | recorded as unresolved in `hardware-matrix.md` | n/a |

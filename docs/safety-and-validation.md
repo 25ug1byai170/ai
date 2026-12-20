@@ -33,6 +33,38 @@ mechanical components are known.
 Actuators are in their safe state at boot, after a watchdog reset and after 15 s without backend contact.
 The device validates commands again (actuator id, enabled flag, range, expiry) before applying them.
 
+## Access control and accounts
+* Every `/api/v1` endpoint except the public set needs a signed-in user (sessions, CSRF for cookie clients,
+  bearer for tools). Every action is attributed to a username in the audit trail and the event log. See
+  `docs/api.md`.
+* There is no default account. The first administrator is created with `python -m app.cli create-admin` or
+  `OOC_INITIAL_ADMIN_*` (first start only; must change the password at first sign-in).
+* Lockout after 5 failures in 15 min (15 min), a per-address rate limit, identical errors for unknown user and
+  wrong password, 10 to 128 character passwords stored as Argon2id. Credentials and session tokens are never
+  logged or written to the event log.
+* `OOC_OPERATOR_TOKENS` no longer grants anything. `OOC_DEVICE_TOKENS` is unchanged and only authorises
+  device endpoints.
+* Members cannot manage users or read login history. Model deployment and rollback are specified as
+  administrator-only (task 6.4; confirm in `docs/implementation-report.md` that it is built). Emergency stop
+  is available to every signed-in user.
+
+## Simulations and parameter ranges
+* **The parameter ranges, thresholds and "significant change" values in `config/demo.yaml` are provisional
+  demonstration placeholders.** They have no biological basis, are labelled provisional in the New Simulation
+  form (`validated: false`) and must be replaced by values the experiment owner approves before any real
+  use. No built-in range is a recommendation for any cell type.
+* The simulation configuration is validated on the backend (the dashboard repeats the same rules for
+  immediate feedback): minimum ≤ critical low < warning low < target < warning high < critical high ≤ maximum,
+  initial value within the range, and range within the configured hard bounds.
+* Simulated data are labelled `simulated` everywhere they appear, and the hosted engine refuses to feed
+  non-simulated devices.
+* AI forecasts and recommendations are advisory. Every command, whoever proposes it, goes through the same
+  interlocks. A software emergency stop is not a substitute for a hardware one.
+
+## Not a medical device
+This is a research prototype. It is not a medical device, is not clinically validated and must not be used
+for diagnosis, treatment or patient care. The login page and dashboard say so.
+
 ## Trained models
 Uploaded-data models are advisory. They are not connected to the decision engine, and their metrics only
 describe the uploaded dataset's held-out split. "Validated" is a recorded human statement with evidence,

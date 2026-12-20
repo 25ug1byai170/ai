@@ -14,7 +14,12 @@ Fill in one column per laptop. Follow only the README, and write down every devi
 | Database | SQLite (bundled) | |
 | `pip install -r backend/requirements.txt` | OK | |
 | `python -m app.config.validate ../config/demo.yaml` | VALID | |
-| `pytest -q` | 61 passed | |
+| `pytest -q` | 61 passed (before the platform enhancement; see `implementation-report.md` for the current count) | |
+| First administrator created (launcher prompt or `python -m app.cli create-admin`) | | |
+| Signed in at http://127.0.0.1:8000 | | |
+| `tools/check_site.py` with `OOC_CHECK_USERNAME` / `OOC_CHECK_PASSWORD` set | | |
+| Started and watched a hosted simulation (New Simulation → Live Monitoring) | | |
+| Telugu and Hindi UI reviewed by a native speaker | **not done**, machine-provided strings | |
 | `npm.cmd install` / `npm.cmd test` / `npm.cmd run build` | OK / 22 passed / OK | |
 | Double-click `start.cmd`, dashboard opens | OK (tested from cmd.exe) | |
 | `tools/check_site.py` while running | all OK (127.0.0.1 and localhost) | |
@@ -29,8 +34,10 @@ Fill in one column per laptop. Follow only the README, and write down every devi
 * Never commit `.env`, `config/system.yaml` (per-laptop ports) or `firmware/esp32/include/secrets.h`.
 
 ## Network (other laptops, phones, ESP32 over Wi-Fi)
-Start with `start.cmd --lan`. It listens on all interfaces, prints the Wi-Fi address first, and generates
-operator and device tokens unless `.env` sets them. Set the PC's network profile to **Private** and allow Python
+Start with `start.cmd --lan`. It listens on all interfaces, prints the Wi-Fi address first, and generates a
+device token unless `.env` sets `OOC_DEVICE_TOKENS`. People on other devices sign in with their own account
+(an administrator creates it); there is no shared operator token any more, and `OOC_OPERATOR_TOKENS` is
+ignored. Set the PC's network profile to **Private** and allow Python
 in the Windows Firewall prompt. For the ESP32, set `OOC_BACKEND_BASE_URL` in the firmware `secrets.h` to the
 printed address, and `OOC_DEVICE_TOKEN` to a token in `OOC_DEVICE_TOKENS`. Put fixed tokens in `.env` so they
 do not change on every start.

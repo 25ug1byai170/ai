@@ -6,7 +6,8 @@ flowchart LR
     S[Sensors] --> E[ESP32 firmware]
     E -->|driver circuit, TBD| A[Pumps / valves]
   end
-  SIM[Simulator = virtual ESP32] -. same HTTP API .-> API
+  SIM[External simulator = virtual ESP32\nonly with --external-sim] -. same HTTP API .-> API
+  ENG[Hosted simulation engine\nin the backend] --> ING
   E -->|telemetry, heartbeat\nPOST /api/v1/telemetry| API[FastAPI backend]
   API -->|commands poll / ack| E
   API --> ING[Ingestion\nschema, units, quality,\nidempotency, timestamps]
@@ -20,6 +21,36 @@ flowchart LR
   ML[AI Training\nupload → profile → train → evaluate] --> DB
   UI[React dashboard] --> API
 ```
+
+## Platform enhancement: accounts, hosted simulations, event log
+
+Detail of the current code before this change: `docs/inspection-current-architecture.md`.
+
+* **Accounts and sessions** (`services/auth_service.py`, `auth/policy.py`, `api/auth_routes.py`,
+  `api/deps.py`, `app/cli.py`): users, preferences, server-side sessions and login history in the database.
+  Argon2id hashes, session tokens stored as SHA-256 digests, HttpOnly/SameSite cookie plus CSRF header for
+  browsers, bearer tokens for tools, lockout and per-address rate limit. Middleware in `main.py` refuses
+  every non-public `/api/v1` request without a session. Devices keep `X-Device-Token`.
+* **Backend-hosted simulation engine** (`simulation/engine.py`, `services/simulation_service.py`): reuses the
+  simulator's `Plant` model in-process. Each tick builds readings from the plant, submits them through
+  `IngestionService` (same validation, idempotency and storage as device data, `source=simulated`, tagged
+  with the simulation id) and drains commands through the normal command/ack path of `ControlService`. The
+  loop is started by the container next to the analytics and control loops. Simulations are database records
+  (`simulations`, `simulation_parameters`, `parameter_adjustments`); one can be active at a time; running ones
+  become `interrupted` after a restart. The external simulator process stays available
+  (`start.cmd --external-sim`) for hardware-parity testing; it talks to the same HTTP API as the firmware.
+* **Event log** (`services/event_log.py`, `services/event_log_query.py`, `api/event_log_routes.py`): an
+  append-only `event_logs` table (SQLite triggers reject UPDATE and DELETE). `EventRecorder.system/audit`
+  mirror into it, so existing call sites are covered. Descriptions are stored as keys plus parameters and
+  rendered in the viewer's language.
+* **Languages** (`frontend/src/i18n/`): English, Telugu and Hindi locale files with identical keys,
+  English fallback, bundled Noto fonts. Stored values, units and identifiers are language-independent.
+* **Model registry and comparison** (`services/model_registry.py`, `ml/comparison.py`): candidate, active and
+  retired states over `ml_models`, evaluation rows in `ai_evaluations`. Deployment, rollback and forecasts
+  are part of the same spec; check the implementation report for what is finished.
+* **Safety authority** stays deterministic: AI output is advisory, and every user, AI-recommended or
+  automatic command passes the same interlocks (`safety/interlocks.py`) before dispatch. Emergency stop does
+  not call AI or decision code.
 
 ## Data flow of one control cycle
 
@@ -66,7 +97,13 @@ flight becomes a FAULT, because the actuator state is then unknown.
 | Orchestration | `backend/app/services/control_service.py`, `analytics_service.py` |
 | API | `backend/app/api/` |
 | Dashboard | `frontend/src/` (Monitor page: `pages/Monitor.tsx`, display logic in `monitor/status.ts`) |
-| Simulator | `simulator/sensor_simulator/simulator.py` |
+| Simulator (external process, plant model reused by the engine) | `simulator/sensor_simulator/simulator.py` |
+| Hosted simulation engine, validator, series | `backend/app/simulation/`, `backend/app/services/simulation_service.py` |
+| Authentication | `backend/app/auth/policy.py`, `services/auth_service.py`, `api/auth_routes.py`, `api/deps.py`, `app/cli.py`, `services/bootstrap.py` |
+| Event log | `backend/app/services/event_log.py`, `event_log_query.py`, `api/event_log_routes.py` |
+| Model registry / comparison | `backend/app/services/model_registry.py`, `backend/app/ml/comparison.py` |
+| Languages | `frontend/src/i18n/` |
+| Launcher and checks | `start.cmd`, `start.sh`, `tools/launch.py`, `tools/check_site.py` |
 | Firmware | `firmware/esp32/` |
 
 ## Design choices

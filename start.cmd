@@ -1,7 +1,10 @@
 @echo off
 rem ===========================================================================
 rem  Organ-on-Chip System - one-click start (Windows)
-rem  Double-click this file, or run it from a terminal:   start.cmd [--lan]
+rem  Double-click this file, or run it from a terminal:   start.cmd [--lan] [--external-sim]
+rem  Simulations run inside the backend (hosted engine). --external-sim also starts the
+rem  separate simulator process. First start: the window offers to create the first
+rem  administrator account (there is no default login). Run  start.cmd --help  for all options.
 rem  It is a .cmd file, so the PowerShell "running scripts is disabled" policy
 rem  does not affect it.
 rem ===========================================================================

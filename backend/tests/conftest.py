@@ -29,11 +29,38 @@ def make_settings(tmp_path: Path, **overrides) -> Settings:
     return Settings(**base)
 
 
+TEST_ADMIN = "local-dev"  # same name as the pre-auth actor, so existing actor assertions still hold
+TEST_ADMIN_PASSWORD = "test-admin-password"
+
+
+def sign_in(c: TestClient, username: str = TEST_ADMIN, role: str = "admin") -> TestClient:
+    """Sign a started TestClient in with a bearer session, creating the user on first use.
+
+    Uses a low-cost Argon2id hasher so the suite stays fast.
+    """
+    from argon2 import PasswordHasher
+
+    from app.api.deps import build_auth_service
+    from app.database.repositories import UserRepository
+
+    container = c.app.state.container
+    auth = build_auth_service(container, hasher=PasswordHasher(time_cost=1, memory_cost=1024, parallelism=1))
+    container.auth = auth
+    with container.db.session() as s:
+        user = UserRepository(s).by_username(username)
+        user_id = user.id if user else None
+    if user_id is None:
+        user_id = auth.create_user(username=username, email=f"{username}@test.local", role=role,
+                                   password=TEST_ADMIN_PASSWORD, actor="test", must_change=False)["user_id"]
+    c.headers["Authorization"] = f"Bearer {auth.open_session(user_id).token}"
+    return c
+
+
 @pytest.fixture
 def client(tmp_path):
     app = create_app(make_settings(tmp_path))
     with TestClient(app) as c:
-        yield c
+        yield sign_in(c)
 
 
 @pytest.fixture

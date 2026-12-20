@@ -146,6 +146,7 @@ describe("simulator components", () => {
         "/api/v1/simulation/scenario": { scenario: "normal" },
         "/api/v1/control/commands": [],
         "/api/v1/alerts": [],
+        "/api/v1/auth/me": { user_id: "u1", username: "tester", email: "t@example.org", role: "admin", must_change_password: false },
       };
       const body = routes[path];
       return new Response(JSON.stringify(body ?? { detail: "not mocked" }), { status: body === undefined ? 404 : 200 });

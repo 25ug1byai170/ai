@@ -215,7 +215,7 @@ def test_auto_approval_refused_for_physical_actuators(tmp_path):
     from fastapi.testclient import TestClient
 
     from app.main import create_app
-    from tests.conftest import DEMO, make_settings
+    from tests.conftest import DEMO, make_settings, sign_in
 
     data = yaml.safe_load(DEMO.read_text(encoding="utf-8"))
     data["devices"][0]["simulated"] = False
@@ -225,5 +225,6 @@ def test_auto_approval_refused_for_physical_actuators(tmp_path):
     cfg = tmp_path / "physical.yaml"
     cfg.write_text(yaml.safe_dump(data), encoding="utf-8")
     with TestClient(create_app(make_settings(tmp_path, config_path=str(cfg)))) as c:
+        sign_in(c)
         r = c.post("/api/v1/control/approval-mode", json={"require_operator_approval": False})
         assert r.status_code == 422 and "simulated" in r.json()["errors"][0]["msg"]

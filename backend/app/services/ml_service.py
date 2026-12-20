@@ -35,6 +35,7 @@ from app.ml.profiling import profile_frame, profile_images, to_jsonable
 from app.ml.storage import CHUNK, StorageError, full_suffix, is_archive, safe_filename
 from app.ml.training import TrainingConfig, TrainingError, train
 from app.services.events import EventRecorder
+from app.services.model_registry import ModelRegistry, ModelRegistryError
 
 log = logging.getLogger("ooc.ml")
 ARTIFACT_NAMES = {"confusion_matrix.png", "confusion_matrix_normalized.png", "embedding.png",
@@ -72,15 +73,20 @@ def model_to_dict(m: MLModel) -> dict:
             "validated": m.validated, "validated_by": m.validated_by,
             "validated_at": m.validated_at.isoformat() if m.validated_at else None,
             "validation_notes": m.validation_notes,
+            "deployment_status": m.deployment_status, "previous_model_id": m.previous_model_id,
+            "trained_by": m.trained_by,
             "artifacts": [a for a in (m.output_json or {}).get("artifacts", [])],
             "can_control_actuators": False}
 
 
 class MLService:
     def __init__(self, db: Database, events: EventRecorder, data_dir: Path, max_upload_mb: int,
-                 max_extracted_mb: int, max_members: int):
+                 max_extracted_mb: int, max_members: int, *, tolerance_pct: float = 2.0,
+                 auto_deploy: bool = False):
         self.db = db
         self.events = events
+        # Candidate/active lifecycle of trained models (Requirements 16-18).
+        self.registry = ModelRegistry(db, events, tolerance_pct=tolerance_pct, auto_deploy=auto_deploy)
         self.root = data_dir / "ml"
         self.datasets_dir = self.root / "datasets"
         self.models_dir = self.root / "models"
@@ -300,6 +306,10 @@ class MLService:
                 s.add(model)
                 s.flush()
                 mid = model.id
+            try:  # the new model becomes a registry candidate; never fails the finished job
+                self.registry.on_training_complete(mid, actor)
+            except Exception:
+                log.warning("could not register model %s as candidate", mid, exc_info=True)
             self._update_job(jid, status="completed", progress=1.0, model_id=mid, finished_at=utcnow(),
                              message="completed", log_line=f"model {name} v{version} saved")
             self.events.system("ml", "training_completed",
@@ -371,6 +381,10 @@ class MLService:
             if m is None:
                 raise MLError(404, "model not found")
             adir = m.artifact_dir
+            try:
+                self.registry.prepare_delete(s, m)
+            except ModelRegistryError as exc:
+                raise MLError(exc.status, exc.message) from exc
             s.delete(m)
         if adir:
             shutil.rmtree(adir, ignore_errors=True)

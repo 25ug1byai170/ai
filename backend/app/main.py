@@ -15,6 +15,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 # Windows can map .js to text/plain in the registry; browsers then refuse to run the
 # dashboard's module scripts and show a blank page. Register the correct types explicitly.
@@ -37,8 +38,13 @@ npm.cmd run build</pre>
 </body></html>"""
 
 from app import __version__
+from app.api.auth_routes import auth_api
+from app.api.deps import AuthFailure, authenticate_request, get_auth_service, is_public
+from app.api.event_log_routes import event_log_api
 from app.api.ml_routes import ml
+from app.api.model_routes import model_api
 from app.api.routes import api, router
+from app.api.simulation_routes import simulation_api
 from app.config.settings import Settings, get_settings
 from app.container import Container
 from app.logging_setup import configure_logging, correlation_id
@@ -64,7 +70,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Organ-on-Chip System API", version=__version__, lifespan=lifespan,
                   description="Sensor-driven, AI-assisted microfluidic monitoring and control prototype. "
                               "Simulated data are always labelled. Not a medical or clinically validated device.")
-    app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=False,
+    # Session gate for /api/v1 (Requirements 1.8, 3.5, 3.6, 6.2, 6.3). Registered first so it
+    # sits inside CORS and the correlation-id middleware: its 401/403 replies still carry
+    # CORS and X-Request-ID headers, and CORS preflights never reach it.
+    @app.middleware("http")
+    async def session_gate(request: Request, call_next):
+        path = request.url.path
+        if (path == "/api/v1" or path.startswith("/api/v1/")) and request.method != "OPTIONS" \
+                and not is_public(request.method, path):
+            try:
+                request.state.principal = await run_in_threadpool(
+                    authenticate_request, request, request.app.state.container)
+            except AuthFailure as exc:
+                headers = {"WWW-Authenticate": "Bearer"} if exc.status == 401 else None
+                return JSONResponse({"detail": exc.detail}, status_code=exc.status, headers=headers)
+        return await call_next(request)
+
+    origins = settings.cors_origin_list
+    # Cookies cross-origin (Vite dev server) need credentials; never combined with "*".
+    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials="*" not in origins,
                        allow_methods=["*"], allow_headers=["*"])
 
     @app.middleware("http")
@@ -82,8 +106,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     app.include_router(router)
+    app.include_router(auth_api)
     app.include_router(api)
+    # After `api` so the public GET /simulation/scenario matches before /simulation/{sim_id}.
+    app.include_router(simulation_api)
+    app.include_router(event_log_api)
     app.include_router(ml)
+    app.include_router(model_api)
 
     dist = Path(settings.frontend_dist)
 

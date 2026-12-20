@@ -184,7 +184,8 @@ class ControlService:
                     st["active_proposal_id"] = None
                     st["state"] = self._idle(st).value
                     self.events.system("control", "control_started",
-                                       f"Control service started in {st['mode']} mode", session=s)
+                                       f"Control service started in {st['mode']} mode",
+                                       details={"mode": st["mode"]}, session=s)
             self._save(st)
 
     def on_config_change(self, old: SystemConfig | None, new: SystemConfig) -> None:
@@ -229,7 +230,8 @@ class ControlService:
                     self._process_verification(st, s, now)
                 elif state == S.AWAITING_APPROVAL:
                     self._process_pending_approval(st, s, now)
-                elif state in IDLE_STATES and st["mode"] in ("simulation", "supervised_auto"):
+                elif state in IDLE_STATES and st["mode"] in ("simulation", "supervised_auto") \
+                        and not self._proposals_suspended():
                     self._evaluate_rules(st, s, now)
             self._save(st)
 
@@ -329,7 +331,8 @@ class ControlService:
         st["active_proposal_id"] = None
         if ok:
             self.events.system("control", "verification_passed", f"Response verified: {message}",
-                               details=verification, session=s)
+                               details={**verification, "measurement_key": v["measurement_key"],
+                                        "command_id": v["command_id"]}, session=s)
             self._transition(st, self._idle(st), f"verification passed ({message})", s)
         else:
             self.alerts.raise_alert("UNEXPECTED_RESPONSE", f"rule:{v.get('rule_id')}", "critical",
@@ -348,7 +351,9 @@ class ControlService:
                 cmd.fault = "not acknowledged before expiry"
                 self.events.system("control", "command_expired",
                                    f"{cmd.command_type} command {cmd.id[:8]} for {cmd.actuator_id} expired "
-                                   "without acknowledgement", severity="warning", session=s)
+                                   "without acknowledgement", severity="warning",
+                                   details={"command_id": cmd.id, "actuator_id": cmd.actuator_id,
+                                            "command_type": cmd.command_type}, session=s)
                 if cmd.command_type == "safe_state":
                     self.alerts.raise_alert("SAFE_STATE_NOT_CONFIRMED", f"actuator:{cmd.actuator_id}", "critical",
                                             f"{cmd.actuator_id} did not confirm its safe state. Check the "
@@ -425,7 +430,8 @@ class ControlService:
                 evidence={**d.evidence, "violations": violations},
                 rule_or_model_version=f"rule:{rule.rule_id}; config:{self._config_version()}",
                 mode=st["mode"], status="pending", created_at=now,
-                expires_at=now + timedelta(seconds=cfg.control.proposal_expiry_s))
+                expires_at=now + timedelta(seconds=cfg.control.proposal_expiry_s),
+                simulation_id=self._simulation_id())
             s.add(proposal)
             s.flush()
             fb["proposal_id"] = proposal.id
@@ -461,6 +467,16 @@ class ControlService:
     def _config_version(self) -> str:
         return str(getattr(self, "_config_version_provider", lambda: "?")())
 
+    def _proposals_suspended(self) -> bool:
+        """True while the active simulation is paused: no new proposals (Requirement 15.1)."""
+        provider = getattr(self, "_proposals_suspended_provider", None)
+        return bool(provider()) if provider is not None else False
+
+    def _simulation_id(self) -> str | None:
+        """Simulation the hosted engine is running, so proposals/commands link to it (Req 11.6)."""
+        provider = getattr(self, "_simulation_id_provider", None)
+        return provider() if provider is not None else None
+
     def _dispatch(self, st: dict, s, actuator, value: float, proposal: ControlProposal | None,
                   requested_by: str, approved_by: str | None, now: datetime, command_type: str = "set") -> ActuatorEvent:
         cfg = self.config
@@ -470,7 +486,8 @@ class ControlService:
             proposal_id=proposal.id if proposal else None, command_type=command_type, value=value,
             previous_value=st["actuator_values"].get(actuator.actuator_id), units=actuator.command_units,
             requested_by=requested_by, approved_by=approved_by, simulated=bool(device and device.simulated),
-            created_at=now, expires_at=now + timedelta(seconds=cfg.control.command_expiry_s), result="pending")
+            created_at=now, expires_at=now + timedelta(seconds=cfg.control.command_expiry_s), result="pending",
+            simulation_id=self._simulation_id())
         self.driver.dispatch(s, cmd)
         s.flush()
         if command_type == "set":
@@ -502,7 +519,8 @@ class ControlService:
         self.events.system("control", "command_dispatched",
                            f"{command_type} {actuator.actuator_id} = {value:g} {actuator.command_units} "
                            f"({'SIMULATED' if cmd.simulated else 'PHYSICAL'}) by {requested_by}",
-                           details=command_payload(cmd), session=s)
+                           details={**command_payload(cmd), "previous_value": prev,
+                                    "requested_by": requested_by}, session=s)
         return cmd
 
     # ---- operator actions -----------------------------------------------------------

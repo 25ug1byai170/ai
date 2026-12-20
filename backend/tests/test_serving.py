@@ -3,7 +3,7 @@
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from tests.conftest import make_settings
+from tests.conftest import make_settings, sign_in
 
 
 def _dist(tmp_path):
@@ -28,6 +28,8 @@ def test_serves_dashboard_with_correct_types(tmp_path):
         assert c.get("/assets/font.woff2").headers["content-type"] == "font/woff2"
         assert 'id="root"' in c.get("/training").text          # client-side route
         assert c.get("/assets/missing.js").status_code == 404
+        assert c.get("/api/v1/system/status").status_code == 401   # session required
+        sign_in(c)
         assert c.get("/api/v1/does-not-exist").status_code == 404
         assert c.get("/api/v1/system/status").status_code == 200
         assert c.get("/../backend/app/main.py").status_code in (200, 404)

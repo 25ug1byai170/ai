@@ -93,11 +93,12 @@ describe("app shell", () => {
   afterEach(() => vi.unstubAllGlobals());
   it("shows the simulation banner and disconnected device from API data", async () => {
     vi.stubGlobal("fetch", mockFetch({
+      "/api/v1/auth/me": { user_id: "u1", username: "tester", email: "t@example.org", role: "admin", must_change_password: false },
       "/api/v1/system/status": status,
       "/api/v1/alerts": [],
       "/api/v1/analytics/summary": { generated_at: null, measurements: {}, devices: {}, model_status: {} },
     }));
-    render(<MemoryRouter><App /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={["/simulation/live/monitor"]}><App /></MemoryRouter>);
     expect(await screen.findByTestId("sim-banner")).toHaveTextContent("SIMULATED");
     expect(await screen.findByText(/Virtual ESP32 · disconnected/)).toBeInTheDocument();
     expect(screen.getByRole("status", { name: /Virtual ESP32 disconnected/ }).querySelector(".dot")).toHaveClass("error");

@@ -1,5 +1,7 @@
 #!/usr/bin/env sh
-# Organ-on-Chip System - one-command start (macOS / Linux):  ./start.sh [--lan]
+# Organ-on-Chip System - one-command start (macOS / Linux):  ./start.sh [--lan] [--external-sim]
+# Simulations run inside the backend (hosted engine); --external-sim also starts the separate
+# simulator process. First start offers to create the first administrator. See ./start.sh --help.
 set -e
 cd "$(dirname "$0")"
 VENV_PY="backend/.venv/bin/python"

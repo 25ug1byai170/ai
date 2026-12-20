@@ -17,6 +17,8 @@ NOT_CONFIGURED = "NOT CONFIGURED"
 IdStr = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.\-]+$")]
 Mode = Literal["simulation", "monitoring", "manual", "supervised_auto"]
 DataSource = Literal["live", "simulated", "replay"]
+SafeStatePolicy = Literal["set_value", "hold"]
+OxygenKind = Literal["dissolved_oxygen", "concentration", "supply_rate"]
 
 
 class StrictModel(BaseModel):
@@ -137,6 +139,9 @@ class ActuatorDef(StrictModel):
     enabled: bool = False
     hardware_verified: bool = False
     limits_basis: str = NOT_CONFIGURED
+    # What to do with this actuator when the system enters a safe state:
+    # ``set_value`` drives it to ``safe_state``; ``hold`` keeps the last applied value.
+    safe_state_policy: SafeStatePolicy = "set_value"
 
     @model_validator(mode="after")
     def _check(self) -> "ActuatorDef":
@@ -192,12 +197,35 @@ class ControlRule(StrictModel):
     basis: str = "ENGINEERING SETTING - not validated"
 
 
+class FeedbackSettings(StrictModel):
+    """Per-parameter closed loop used while a simulation runs (Requirements 20 and 21).
+
+    DEMONSTRATION VALUES - ENGINEERING SETTINGS, NOT VALIDATED.
+    """
+
+    # Deadband as a fraction of the distance from the target to the nearer warning threshold.
+    deadband_fraction: float = Field(0.25, ge=0, lt=1)
+    # Largest step of a ``minor`` correction, as a fraction of the actuator max change per command.
+    minor_step_fraction: float = Field(0.25, gt=0, le=1)
+    min_interval_s: float = Field(30, ge=0)       # between two commands for the same parameter
+    user_min_interval_s: float = Field(0, ge=0)   # between two user adjustments of one actuator
+    observation_window_s: float = Field(10, gt=0)
+    min_points: int = Field(3, ge=1)
+    verify_window_s: float = Field(10, gt=0)
+    min_improvement_fraction: float = Field(0.2, ge=0, le=1)
+    max_retries: int = Field(3, ge=1)
+    critical_hold_s: float = Field(30, ge=0)      # CRITICAL longer than this -> pause the simulation
+    stale_safe_s: float = Field(30, gt=0)         # missing/stale longer than this -> pause + safe state
+    basis: str = "DEMO ENGINEERING SETTING - not validated"
+
+
 class ControlSettings(StrictModel):
     automatic_control_enabled: bool = False
     require_operator_approval: bool = True
     loop_interval_s: float = Field(5, gt=0)
     proposal_expiry_s: float = Field(300, gt=0)
     command_expiry_s: float = Field(30, gt=0)
+    feedback: FeedbackSettings = Field(default_factory=FeedbackSettings)
 
 
 class AnalyticsSettings(StrictModel):
@@ -235,6 +263,86 @@ class SimulationSettings(StrictModel):
     disclaimer: str = "SIMULATED DATA - NOT A BIOLOGICAL MEASUREMENT"
 
 
+# Ordering chain checked for every simulation parameter (non-strict here; the
+# simulation-config validator applies the strict run-time rules).
+SIM_PARAM_ORDER: tuple[str, ...] = (
+    "min",
+    "critical_low",
+    "warning_low",
+    "target",
+    "warning_high",
+    "critical_high",
+    "max",
+)
+SIM_PARAM_NUMERIC: tuple[str, ...] = ("initial", *SIM_PARAM_ORDER, "significant_change")
+
+
+class SimulationParameterDef(StrictModel):
+    """Default settings for one simulation parameter.
+
+    Numeric fields may be null in a template (``system.example.yaml``); any supplied
+    number requires a ``basis`` other than NOT CONFIGURED.
+    """
+
+    measurement_key: IdStr | None = None
+    unit: str = Field(TBD, min_length=1, max_length=32)
+    initial: float | None = None
+    target: float | None = None
+    min: float | None = None
+    max: float | None = None
+    warning_low: float | None = None
+    warning_high: float | None = None
+    critical_low: float | None = None
+    critical_high: float | None = None
+    significant_change: float | None = Field(None, gt=0)
+    validated: bool = False
+    basis: str = NOT_CONFIGURED
+    # Only meaningful for the ``oxygen`` parameter: what the simulator actually models.
+    oxygen_kind: OxygenKind | None = None
+    # Actuator that controls this parameter, if the configuration has one.
+    actuator_id: IdStr | None = None
+
+    @property
+    def has_values(self) -> bool:
+        return any(getattr(self, n) is not None for n in SIM_PARAM_NUMERIC)
+
+    @model_validator(mode="after")
+    def _check(self) -> "SimulationParameterDef":
+        present = [(n, getattr(self, n)) for n in SIM_PARAM_ORDER if getattr(self, n) is not None]
+        for (lo_name, lo), (hi_name, hi) in zip(present, present[1:]):
+            if lo > hi:
+                raise ValueError(f"{lo_name} ({lo}) must not exceed {hi_name} ({hi})")
+        if self.initial is not None:
+            if self.min is not None and self.initial < self.min:
+                raise ValueError(f"initial ({self.initial}) must not be below min ({self.min})")
+            if self.max is not None and self.initial > self.max:
+                raise ValueError(f"initial ({self.initial}) must not exceed max ({self.max})")
+        if self.has_values and self.basis.strip() in ("", NOT_CONFIGURED):
+            raise ValueError(
+                "values were supplied without a basis. Record the source of every value."
+            )
+        return self
+
+
+class SimulationParameters(StrictModel):
+    """The four mandatory simulation parameters."""
+
+    ph: SimulationParameterDef
+    temperature: SimulationParameterDef
+    oxygen: SimulationParameterDef
+    flow: SimulationParameterDef
+
+    def items(self) -> list[tuple[str, SimulationParameterDef]]:
+        return [(n, getattr(self, n)) for n in ("ph", "temperature", "oxygen", "flow")]
+
+    @model_validator(mode="after")
+    def _check(self) -> "SimulationParameters":
+        for name, p in self.items():
+            if name != "oxygen" and p.oxygen_kind is not None:
+                raise ValueError(f"{name}: oxygen_kind applies only to the oxygen parameter")
+        return self
+
+
 class SystemConfig(StrictModel):
     schema_version: Literal[1] = 1
     config_name: str = Field(min_length=1, max_length=120)
@@ -252,6 +360,7 @@ class SystemConfig(StrictModel):
     control_rules: list[ControlRule] = Field(default_factory=list)
     analytics: AnalyticsSettings = Field(default_factory=AnalyticsSettings)
     simulation: SimulationSettings | None = None
+    simulation_parameters: SimulationParameters | None = None
 
     # ---- lookups -----------------------------------------------------------------
     def device(self, device_id: str) -> DeviceDef | None:
@@ -341,6 +450,24 @@ class SystemConfig(StrictModel):
             for e in self.simulation.effects:
                 if e.actuator_id not in actuator_ids or e.measurement_key not in measurements:
                     errors.append(f"simulation effect {e.actuator_id}->{e.measurement_key} is invalid")
+        if self.simulation_parameters is not None:
+            for name, p in self.simulation_parameters.items():
+                if p.measurement_key is not None:
+                    m = measurements.get(p.measurement_key)
+                    if m is None:
+                        errors.append(
+                            f"simulation_parameters.{name} references unknown measurement "
+                            f"'{p.measurement_key}'"
+                        )
+                    elif p.unit != TBD and p.unit != m.unit:
+                        errors.append(
+                            f"simulation_parameters.{name} unit '{p.unit}' differs from "
+                            f"measurement unit '{m.unit}'"
+                        )
+                if p.actuator_id is not None and p.actuator_id not in actuator_ids:
+                    errors.append(
+                        f"simulation_parameters.{name} references unknown actuator '{p.actuator_id}'"
+                    )
         if errors:
             raise ValueError("; ".join(errors))
         return self

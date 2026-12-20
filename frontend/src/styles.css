@@ -54,6 +54,18 @@
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
 }
+/* Interface languages with non-Latin scripts: Noto first, Latin fonts kept for
+   numbers, units and identifiers (monospace stays Space Mono). */
+html[lang="te"] {
+  --font-head: "Noto Sans Telugu", "Sora", "Segoe UI", sans-serif;
+  --font-body: "Noto Sans Telugu", "Public Sans", "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font-body);
+}
+html[lang="hi"] {
+  --font-head: "Noto Sans Devanagari", "Sora", "Segoe UI", sans-serif;
+  --font-body: "Noto Sans Devanagari", "Public Sans", "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font-body);
+}
 * { box-sizing: border-box; }
 body { margin: 0; }
 a { color: var(--primary); }
@@ -327,4 +339,45 @@ pre.log { background: #1F201E; color: #E3E2DF; padding: 10px; border-radius: var
 @keyframes simEnter { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
   .sim-cell, .sim-blink, .sim-glow, .sim-dash-flow, .sim-episode { animation: none; }
+}
+
+/* Login gate */
+.login-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: var(--g-xl); background: var(--surface-low); }
+.login-card { width: 100%; max-width: 440px; gap: var(--g-md); }
+.login-title { margin: 0; }
+.login-field { display: flex; flex-direction: column; gap: 4px; }
+.login-field input { width: 100%; }
+.login-password { flex-wrap: nowrap; }
+.login-password input { flex: 1; min-width: 0; }
+.login-notice { margin: 0; padding-top: var(--g-sm); border-top: 1px solid var(--outline-variant); }
+.user-chip { display: inline-flex; align-items: center; gap: var(--g-sm); }
+
+/* New Simulation form */
+.sim-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--g-sm); }
+.sim-field { display: flex; flex-direction: column; gap: 2px; }
+.sim-field input { width: 100%; }
+input.invalid, input[aria-invalid="true"] { border-color: var(--error); }
+.violations { margin: 0; padding-left: 18px; }
+.dialog-backdrop { position: fixed; inset: 0; background: rgba(27, 28, 26, .4); display: flex; align-items: center; justify-content: center; padding: var(--g-xl); z-index: 50; }
+.dialog { max-width: 960px; width: 100%; max-height: 90vh; overflow: auto; display: flex; flex-direction: column; gap: var(--g-sm); }
+
+/* ---- Simplified navigation, dashboard, settings and event history ---- */
+.tabs a { display: inline-flex; align-items: center; padding: 8px var(--g-md); color: var(--on-surface-variant); text-decoration: none; font: 600 13px/20px var(--font-body); border-bottom: 2px solid transparent; }
+.tabs a:hover { color: var(--on-surface); }
+.tabs a.active { color: var(--primary); border-bottom-color: var(--primary); }
+.nav-logout { margin: 4px 0; white-space: nowrap; }
+a.btn-link { display: inline-flex; align-items: center; gap: var(--g-sm); padding: 8px var(--g-md); border-radius: var(--radius); border: 1px solid var(--outline-variant); background: var(--surface-lowest); color: var(--primary); text-decoration: none; font-weight: 600; }
+a.btn-link.big-start { background: var(--primary); color: #fff; border-color: var(--primary); font-size: 18px; padding: var(--g-md) var(--g-xl); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px var(--g-md); margin: 0; }
+.kv dt { color: var(--on-surface-variant); font-size: 12px; }
+.kv dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.ev-filters { display: grid; gap: var(--g-sm) var(--g-md); grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.ev-checks { display: flex; flex-wrap: wrap; gap: var(--g-xs) var(--g-md); border: 1px solid var(--outline-variant); border-radius: var(--radius); padding: var(--g-xs) var(--g-sm); margin: 0; }
+button.link { background: none; border: none; padding: 0; color: var(--primary); text-decoration: underline; cursor: pointer; }
+tr.selected { background: var(--surface-variant); }
+tr.sev-critical td:first-child, tr.sev-error td:first-child { box-shadow: inset 3px 0 0 var(--error); }
+tr.sev-warning td:first-child { box-shadow: inset 3px 0 0 #D9A400; }
+@media (max-width: 480px) {
+  a.btn-link.big-start { width: 100%; justify-content: center; font-size: 16px; }
+  .app-header .inner .row { gap: var(--g-xs); }
 }

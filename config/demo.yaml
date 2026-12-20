@@ -136,6 +136,7 @@ actuators:
     enabled: true
     hardware_verified: false       # there is no hardware in this profile
     limits_basis: "DEMO PLACEHOLDER - simulated actuator"
+    safe_state_policy: set_value   # drive to safe_state (0) when the system goes safe
 
 experiment_profile:
   profile_id: demo-sim-profile
@@ -217,3 +218,84 @@ simulation:
   effects:
     - { actuator_id: perfusion_pump, measurement_key: flow_rate,        gain: 1.0, time_constant_s: 2 }
     - { actuator_id: perfusion_pump, measurement_key: dissolved_oxygen, gain: 1.5, time_constant_s: 5 }
+
+# Default settings for the New Simulation page (one block per mandatory parameter).
+# DEMONSTRATION / PROVISIONAL - NOT VALIDATED. Every number below is derived only
+# from the placeholder values already in this file; none is a biological range.
+simulation_parameters:
+  ph:
+    measurement_key: ph
+    unit: "pH"
+    initial: 7.40            # simulation.measurements.ph.baseline
+    target: 7.40             # same baseline (no ph target exists in this file)
+    warning_low: 7.20        # target - 0.5 x spike_magnitude (0.4)
+    warning_high: 7.60
+    critical_low: 7.00       # target - 1 x spike_magnitude
+    critical_high: 7.80
+    min: 6.60                # target - 2 x spike_magnitude
+    max: 8.20
+    significant_change: 0.1  # 0.25 x spike_magnitude
+    validated: false
+    basis: >-
+      DEMONSTRATION / PROVISIONAL - NOT VALIDATED. Derived from this file's demo
+      simulator placeholders (ph baseline 7.40, spike_magnitude 0.4); demo.yaml defines
+      no ph limits. Not a biological range. No actuator controls ph in this profile.
+    actuator_id: null
+  temperature:
+    measurement_key: temperature
+    unit: "degC"
+    initial: 37.0            # simulation.measurements.temperature.baseline
+    target: 37.0             # baseline = midpoint of the demo warning limits
+    warning_low: 36.0        # measurements.temperature.warning_low
+    warning_high: 38.0       # measurements.temperature.warning_high
+    critical_low: 35.0       # measurements.temperature.critical_low
+    critical_high: 39.0      # measurements.temperature.critical_high
+    min: 34.0                # baseline - spike_magnitude (3.0)
+    max: 40.0                # baseline + spike_magnitude
+    significant_change: 0.5  # half the warning-to-critical gap (1.0)
+    validated: false
+    basis: >-
+      DEMONSTRATION / PROVISIONAL - NOT VALIDATED. Thresholds copied from this file's
+      demo temperature placeholder limits; min/max and significant_change derived from
+      the demo simulator baseline and spike_magnitude. Not a biological range. No
+      actuator controls temperature in this profile.
+    actuator_id: null
+  oxygen:
+    measurement_key: dissolved_oxygen
+    unit: "%"
+    oxygen_kind: dissolved_oxygen   # the simulator models dissolved oxygen in %, not mg/L
+    initial: 62.0            # simulation.measurements.dissolved_oxygen.baseline
+    target: 60.0             # experiment_profile.targets.dissolved_oxygen.target
+    warning_low: 56.0        # measurements.dissolved_oxygen.warning_low
+    warning_high: 75.0       # measurements.dissolved_oxygen.warning_high
+    critical_low: 48.0       # warning_low - 2 x target tolerance (4)
+    critical_high: 83.0      # warning_high + 2 x target tolerance
+    min: 0.0                 # simulation lower_bound
+    max: 100.0               # simulation upper_bound
+    significant_change: 4.0  # experiment target tolerance
+    validated: false
+    basis: >-
+      DEMONSTRATION / PROVISIONAL - NOT VALIDATED. Warning limits and target copied
+      from this file's demo dissolved-oxygen placeholders; demo.yaml defines no
+      critical limits, so they are derived as warning limit -/+ 2 x the demo target
+      tolerance. min/max are the simulator bounds. Not a biological range. Influenced
+      by the simulated perfusion pump (effect gain 1.5), not an oxygen-supply actuator.
+    actuator_id: perfusion_pump
+  flow:
+    measurement_key: flow_rate
+    unit: "uL/min"
+    initial: 20.0            # simulation.measurements.flow_rate.baseline = pump initial_value
+    target: 20.0             # same (no flow target exists in this file)
+    warning_low: 15.0        # target - pump max_change_per_command (5)
+    warning_high: 25.0
+    critical_low: 10.0       # target - 2 x max_change_per_command
+    critical_high: 30.0
+    min: 0.0                 # perfusion_pump allowed_min
+    max: 50.0                # perfusion_pump allowed_max
+    significant_change: 5.0  # perfusion_pump max_change_per_command
+    validated: false
+    basis: >-
+      DEMONSTRATION / PROVISIONAL - NOT VALIDATED. Derived from this file's demo
+      placeholders (flow baseline 20, perfusion_pump initial 20, allowed 0-50,
+      max_change_per_command 5); demo.yaml defines no flow limits. Not a validated range.
+    actuator_id: perfusion_pump

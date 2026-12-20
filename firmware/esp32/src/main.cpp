@@ -7,6 +7,7 @@
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
+#include <esp_idf_version.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <time.h>
@@ -188,8 +189,16 @@ void setup() {
 #endif
     if (!sensors[i]->begin()) LOG(1, "[sensor] %s not available", SENSOR_CHANNELS[i].sensor_id);
   }
+  // Task watchdog: panic (and reset) if loop() stops feeding it for OOC_WATCHDOG_TIMEOUT_S.
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+  // ESP-IDF 5.x (Arduino-ESP32 3.x): config-struct API.
   esp_task_wdt_config_t wdt = {.timeout_ms = OOC_WATCHDOG_TIMEOUT_S * 1000, .idle_core_mask = 0, .trigger_panic = true};
   esp_task_wdt_reconfigure(&wdt);
+#else
+  // ESP-IDF 4.x (Arduino-ESP32 2.x, PlatformIO `espressif32`): updates the timeout and
+  // panic setting if the core already started the watchdog, otherwise initialises it.
+  esp_task_wdt_init(OOC_WATCHDOG_TIMEOUT_S, true);
+#endif
   esp_task_wdt_add(nullptr);
   LOG(2, "[boot] %s fw %s boot %s mode %s", OOC_DEVICE_ID, OOC_FIRMWARE_VERSION, bootId, operatingMode());
 }

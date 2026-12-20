@@ -1,38 +1,97 @@
-import { useState } from "react";
-import { NavLink, Route, Routes } from "react-router-dom";
+﻿import { useCallback, useEffect, useRef, useState } from "react";
+import { Navigate, NavLink, Route, Routes } from "react-router-dom";
 import { EmergencyStopButton } from "./components/EmergencyStop";
 import { Icon, type IconName } from "./components/Icon";
 import { ErrorBox } from "./components/States";
-import { TokenBox } from "./components/TokenBox";
+import { isLanguage, useLanguage, useT } from "./i18n";
+import type { Language } from "./i18n";
 import { deviceTone, loopChip, shortAge, ageSeconds } from "./monitor/status";
+import LoginPage, { ChangePasswordPage } from "./pages/Login";
 import AnalyticsPage from "./pages/Analytics";
 import ConfigPage from "./pages/Config";
 import ControlPage from "./pages/Control";
+import DashboardPage from "./pages/Dashboard";
+import EventHistoryPage from "./pages/EventHistory";
 import EventsPage from "./pages/Events";
+import LiveMonitoringPage from "./pages/LiveMonitoring";
 import MonitorPage from "./pages/Monitor";
+import NewSimulationPage from "./pages/NewSimulation";
 import OverviewPage from "./pages/Overview";
 import SensorsPage from "./pages/Sensors";
+import SettingsPage from "./pages/Settings";
 import SimulatorPage from "./pages/Simulator";
 import TrainingPage from "./pages/Training";
 import TrendsPage from "./pages/Trends";
-import { ApiError, get, post } from "./services/api";
+import { ApiError, get, getMe, getPreferences, logout, onUnauthorized, post, savePreferences } from "./services/api";
+import type { Me } from "./services/api";
 import { usePoll } from "./services/usePoll";
 import { SystemContext } from "./state/SystemContext";
 import type { ProfileInfo, SystemStatus } from "./types";
 
+/** The seven top-level entries (Requirement 25.1): six pages plus Logout (rendered as a button). */
 const NAV: [string, string, IconName][] = [
-  ["/", "Monitor", "monitor_heart"],
-  ["/simulator", "Simulator", "animation"],
-  ["/overview", "System health", "dashboard"],
-  ["/sensors", "Sensors", "sensors"],
-  ["/trends", "Trends", "show_chart"],
-  ["/analytics", "Analytics", "analytics"],
-  ["/training", "AI training", "model_training"],
-  ["/control", "Control", "tune"],
-  ["/config", "Configuration", "settings"],
-  ["/events", "Event log", "receipt_long"],
+  ["/", "nav.dashboard", "dashboard"],
+  ["/simulation/new", "nav.newSimulation", "add"],
+  ["/simulation/live", "nav.liveMonitoring", "show_chart"],
+  ["/ai-model", "nav.aiModel", "model_training"],
+  ["/event-history", "nav.eventHistory", "receipt_long"],
+  ["/settings", "nav.settings", "settings"],
 ];
 
+/** Pre-existing pages kept reachable as tabs under the page that now holds them. */
+const LIVE_TABS: [string, string][] = [
+  ["/simulation/live", "tabs.live"],
+  ["/simulation/live/monitor", "tabs.monitor"],
+  ["/simulation/live/simulator", "tabs.simulator"],
+  ["/simulation/live/sensors", "tabs.sensors"],
+  ["/simulation/live/trends", "tabs.trends"],
+  ["/simulation/live/analytics", "tabs.analytics"],
+  ["/simulation/live/control", "tabs.control"],
+];
+const AI_TABS: [string, string][] = [["/ai-model", "tabs.aiOverview"], ["/ai-model/training", "tabs.training"]];
+const EVENT_TABS: [string, string][] = [["/event-history", "tabs.history"], ["/event-history/alerts", "tabs.alerts"]];
+const SETTINGS_TABS: [string, string][] = [
+  ["/settings", "tabs.preferences"], ["/settings/config", "tabs.config"], ["/settings/health", "tabs.health"],
+];
+
+/** Old routes -> the page or tab that now holds the feature. */
+export const LEGACY_REDIRECTS: [string, string][] = [
+  ["/monitor", "/simulation/live/monitor"],
+  ["/simulator", "/simulation/live/simulator"],
+  ["/sensors", "/simulation/live/sensors"],
+  ["/trends", "/simulation/live/trends"],
+  ["/analytics", "/simulation/live/analytics"],
+  ["/control", "/simulation/live/control"],
+  ["/training", "/ai-model/training"],
+  ["/config", "/settings/config"],
+  ["/overview", "/settings/health"],
+  ["/events", "/event-history/alerts"],
+];
+
+function SubTabs({ items }: { items: [string, string][] }) {
+  const t = useT();
+  return (
+    <nav className="tabs" aria-label={t("nav.sections")}>
+      {items.map(([to, key]) => <NavLink key={to} to={to} end>{t(key)}</NavLink>)}
+    </nav>
+  );
+}
+
+function AiModelShell() {
+  const t = useT();
+  return (
+    <>
+      <h1>{t("nav.aiModel")}</h1>
+      <SubTabs items={AI_TABS} />
+      <Routes>
+        {/* The AI transparency page replaces this placeholder (task 17). */}
+        <Route index element={<div className="panel empty" data-testid="ai-model-placeholder">{t("aiModel.placeholder")}</div>} />
+        <Route path="training" element={<TrainingPage />} />
+        <Route path="*" element={<Navigate to="/ai-model" replace />} />
+      </Routes>
+    </>
+  );
+}
 export function ProfilePills({ s, onDone }: { s: SystemStatus; onDone: () => void }) {
   const [error, setError] = useState<string>();
   const active = s.profile;
@@ -80,7 +139,150 @@ function HeaderStatus({ s }: { s?: SystemStatus }) {
   );
 }
 
+type AuthState =
+  | { status: "checking" }
+  | { status: "signed_out"; message?: string }
+  | { status: "signed_in"; user: Me };
+
+/** Sync the interface language with the signed-in user's stored preference (Req 7.3).
+ *
+ * On sign-in the stored language wins over the login-screen choice; when the user has no
+ * stored preference the current (login-screen) language is saved. Afterwards every change
+ * of language is saved. Only the language is synced: units, identifiers and stored values
+ * never depend on it (Req 8.1, 8.2).
+ */
+export function usePreferenceSync(userId: string | null) {
+  const { language, setLanguage } = useLanguage();
+  const latest = useRef(language);
+  latest.current = language;
+  const [syncedFor, setSyncedFor] = useState<string | null>(null);
+  const saved = useRef<Language | null>(null);
+
+  useEffect(() => {
+    setSyncedFor(null);
+    saved.current = null;
+    if (!userId) return;
+    let live = true;
+    getPreferences()
+      .then((prefs) => {
+        if (!live) return;
+        if (isLanguage(prefs.language)) {
+          saved.current = prefs.language;
+          setLanguage(prefs.language);
+        } else {
+          saved.current = latest.current;
+          savePreferences({ language: latest.current }).catch(() => undefined);
+        }
+      })
+      .catch(() => {
+        // Preferences unavailable: keep the current language; later changes are still saved.
+        if (live) saved.current = latest.current;
+      })
+      .finally(() => live && setSyncedFor(userId));
+    return () => {
+      live = false;
+    };
+  }, [userId, setLanguage]);
+
+  useEffect(() => {
+    if (!userId || syncedFor !== userId || language === saved.current) return;
+    saved.current = language;
+    savePreferences({ language }).catch(() => undefined);
+  }, [language, userId, syncedFor]);
+}
+
+/** Login gate: nothing but the Login page is rendered until `/auth/me` confirms a session. */
 export default function App() {
+  const [auth, setAuth] = useState<AuthState>({ status: "checking" });
+  usePreferenceSync(auth.status === "signed_in" ? auth.user.user_id : null);
+
+  useEffect(() => {
+    let live = true;
+    getMe()
+      .then((user) => live && setAuth({ status: "signed_in", user }))
+      .catch((e) => {
+        if (!live) return;
+        const unreachable = !(e instanceof ApiError) || e.status === 0 || e.status >= 500;
+        setAuth({ status: "signed_out", message: unreachable ? "login.networkError" : undefined });
+      });
+    // Any later 401 (expired or revoked session) returns to the login screen.
+    const off = onUnauthorized(() =>
+      setAuth((a) => (a.status === "signed_in" ? { status: "signed_out", message: "login.sessionExpired" } : a)));
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
+
+  const signOut = useCallback(async () => {
+    try {
+      await logout();
+    } catch {
+      // The session is dropped locally either way.
+    }
+    setAuth({ status: "signed_out" });
+  }, []);
+
+  if (auth.status === "checking") return null;
+  if (auth.status === "signed_out") {
+    return <LoginPage initialMessage={auth.message} onSignedIn={(user) => setAuth({ status: "signed_in", user })} />;
+  }
+  if (auth.user.must_change_password) {
+    return <ChangePasswordPage user={auth.user} onLogout={signOut}
+      onChanged={(user) => setAuth({ status: "signed_in", user: { ...user, must_change_password: false } })} />;
+  }
+  return <AppShell user={auth.user} onLogout={signOut} />;
+}
+
+/** Live Monitoring page: the live view plus the pre-existing monitor, simulator, sensors, trends,
+ * analytics and control pages as tabs. The live view itself is rendered unchanged. */
+function LiveShell() {
+  return (
+    <>
+      <SubTabs items={LIVE_TABS} />
+      <Routes>
+        <Route index element={<LiveMonitoringPage />} />
+        <Route path="monitor" element={<MonitorPage />} />
+        <Route path="simulator" element={<SimulatorPage />} />
+        <Route path="sensors" element={<SensorsPage />} />
+        <Route path="trends" element={<TrendsPage />} />
+        <Route path="analytics" element={<AnalyticsPage />} />
+        <Route path="control" element={<ControlPage />} />
+        <Route path="*" element={<Navigate to="/simulation/live" replace />} />
+      </Routes>
+    </>
+  );
+}
+
+function SettingsShell({ user }: { user: Me }) {
+  return (
+    <>
+      <SubTabs items={SETTINGS_TABS} />
+      <Routes>
+        <Route index element={<SettingsPage user={user} />} />
+        <Route path="config" element={<ConfigPage />} />
+        <Route path="health" element={<OverviewPage />} />
+        <Route path="*" element={<Navigate to="/settings" replace />} />
+      </Routes>
+    </>
+  );
+}
+
+function EventShell() {
+  return (
+    <>
+      <SubTabs items={EVENT_TABS} />
+      <Routes>
+        <Route index element={<EventHistoryPage />} />
+        <Route path="alerts" element={<EventsPage />} />
+        <Route path="*" element={<Navigate to="/event-history" replace />} />
+      </Routes>
+    </>
+  );
+}
+
+function AppShell({ user, onLogout }: { user: Me; onLogout: () => void }) {
+  const t = useT();
   const system = usePoll(() => get<SystemStatus>("/api/v1/system/status"), 2000);
   const s = system.data;
   const simulated = s?.data_sources.some((x) => x !== "live") || s?.demo_only;
@@ -100,18 +302,19 @@ export default function App() {
             {s && <ProfilePills s={s} onDone={system.refresh} />}
             <div className="row">
               <HeaderStatus s={s} />
+              <span className="small muted" data-testid="signed-in-as">{t("nav.signedInAs", { username: user.username })}</span>
+              {/* Always visible on every page while signed in (Requirement 15.4). */}
               <EmergencyStopButton compact active={!!s?.control.estop} onDone={system.refresh} />
             </div>
           </div>
         </header>
-        <nav className="app-nav" aria-label="Pages">
+        <nav className="app-nav" aria-label={t("nav.main")}>
           <div className="inner">
-            {NAV.map(([to, label, icon]) => (
-              <NavLink key={to} to={to} end={to === "/"}><Icon name={icon} />{label}</NavLink>
+            {NAV.map(([to, key, icon]) => (
+              <NavLink key={to} to={to} end={to === "/"}><Icon name={icon} />{t(key)}</NavLink>
             ))}
             <span className="spacer" />
-            {s && !s.auth_enabled && <span className="chip warning" title="Set OOC_OPERATOR_TOKENS to require operator tokens">auth disabled</span>}
-            <TokenBox authEnabled={!!s?.auth_enabled} />
+            <button type="button" className="nav-logout" onClick={onLogout}>{t("nav.logout")}</button>
           </div>
         </nav>
         <main className="main">
@@ -132,16 +335,14 @@ export default function App() {
             <div className="strip danger" role="alert"><span>FAULT: {s.control.fault.reason}. Automatic actions are blocked until an operator resets the fault on the Control page.</span></div>
           )}
           <Routes>
-            <Route path="/" element={<MonitorPage />} />
-            <Route path="/simulator" element={<SimulatorPage />} />
-            <Route path="/overview" element={<OverviewPage />} />
-            <Route path="/sensors" element={<SensorsPage />} />
-            <Route path="/trends" element={<TrendsPage />} />
-            <Route path="/analytics" element={<AnalyticsPage />} />
-            <Route path="/training" element={<TrainingPage />} />
-            <Route path="/control" element={<ControlPage />} />
-            <Route path="/config" element={<ConfigPage />} />
-            <Route path="/events" element={<EventsPage />} />
+            <Route path="/" element={<DashboardPage user={user} />} />
+            <Route path="/simulation/new" element={<NewSimulationPage liveRoute="/simulation/live" />} />
+            <Route path="/simulation/live/*" element={<LiveShell />} />
+            <Route path="/ai-model/*" element={<AiModelShell />} />
+            <Route path="/event-history/*" element={<EventShell />} />
+            <Route path="/settings/*" element={<SettingsShell user={user} />} />
+            {LEGACY_REDIRECTS.map(([from, to]) => <Route key={from} path={from} element={<Navigate to={to} replace />} />)}
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
       </div>

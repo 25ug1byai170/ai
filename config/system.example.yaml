@@ -68,6 +68,7 @@ actuators:
     enabled: false
     hardware_verified: false
     limits_basis: "NOT CONFIGURED"
+    safe_state_policy: set_value # set_value (drive to safe_state) | hold (keep last value)
 
 experiment_profile:
   profile_id: profile-not-configured
@@ -94,3 +95,71 @@ analytics:
   prediction_horizon_s: 60
   min_points: 5
   store_predictions: true
+
+# Default New Simulation settings for the four mandatory parameters.
+# All values are TBD (null) until supplied with a basis. Ordering rule:
+#   min <= critical_low <= warning_low <= target <= warning_high <= critical_high <= max
+# and initial within [min, max]. measurement_key / actuator_id must reference
+# entries above once they exist.
+simulation_parameters:
+  ph:
+    measurement_key: null
+    unit: "TBD"
+    initial: null
+    target: null
+    min: null
+    max: null
+    warning_low: null
+    warning_high: null
+    critical_low: null
+    critical_high: null
+    significant_change: null
+    validated: false
+    basis: "NOT CONFIGURED"
+    actuator_id: null
+  temperature:
+    measurement_key: null
+    unit: "TBD"
+    initial: null
+    target: null
+    min: null
+    max: null
+    warning_low: null
+    warning_high: null
+    critical_low: null
+    critical_high: null
+    significant_change: null
+    validated: false
+    basis: "NOT CONFIGURED"
+    actuator_id: null
+  oxygen:
+    measurement_key: null
+    unit: "TBD"
+    oxygen_kind: null            # dissolved_oxygen | concentration | supply_rate
+    initial: null
+    target: null
+    min: null
+    max: null
+    warning_low: null
+    warning_high: null
+    critical_low: null
+    critical_high: null
+    significant_change: null
+    validated: false
+    basis: "NOT CONFIGURED"
+    actuator_id: null
+  flow:
+    measurement_key: null
+    unit: "TBD"
+    initial: null
+    target: null
+    min: null
+    max: null
+    warning_low: null
+    warning_high: null
+    critical_low: null
+    critical_high: null
+    significant_change: null
+    validated: false
+    basis: "NOT CONFIGURED"
+    actuator_id: null

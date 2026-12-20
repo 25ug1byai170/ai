@@ -3,7 +3,7 @@
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from tests.conftest import make_settings
+from tests.conftest import make_settings, sign_in
 
 
 def _profile(client):
@@ -48,8 +48,10 @@ def test_profile_preset_switch(client):
 def test_dashboard_changes_survive_restart_until_file_is_edited(tmp_path):
     settings = make_settings(tmp_path)
     with TestClient(create_app(settings)) as c:
+        sign_in(c)
         c.post("/api/v1/config/targets", json={"targets": {"dissolved_oxygen": {"target": 58}}})
     with TestClient(create_app(settings)) as c:
+        sign_in(c)
         assert _profile(c)["targets"]["dissolved_oxygen"]["target"] == 58
 
     edited = tmp_path / "edited.yaml"
@@ -59,6 +61,7 @@ def test_dashboard_changes_survive_restart_until_file_is_edited(tmp_path):
                                                                'config_name: "Edited file"'), encoding="utf-8")
     settings2 = make_settings(tmp_path, config_path=str(edited))
     with TestClient(create_app(settings2)) as c:
+        sign_in(c)
         cfg = c.get("/api/v1/config").json()["config"]
         assert cfg["config_name"] == "Edited file"
         assert cfg["experiment_profile"]["targets"]["dissolved_oxygen"]["target"] == 60

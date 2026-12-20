@@ -30,12 +30,27 @@ class Settings(BaseSettings):
     data_dir: str = str(REPO_ROOT / "data")
     frontend_dist: str = str(REPO_ROOT / "frontend" / "dist")
 
-    # "name:token,name2:token2". Tokens authorise control, configuration and ML writes.
+    # Deprecated: operator tokens are replaced by user accounts and sessions. The value is
+    # ignored for authentication; when set, a warning system event is recorded at startup.
     operator_tokens: str = ""
     # "device_id:token,..." ("*" as device_id allows any configured device).
     device_tokens: str = ""
-    # When true, GET endpoints also need an operator token.
+    # Deprecated and ignored: every non-public /api/v1 endpoint now requires a session.
     require_auth_for_reads: bool = False
+
+    # User sessions (Requirement 3). Browser clients get the session token in an HttpOnly,
+    # SameSite=Strict cookie and must echo the per-session CSRF token on state-changing
+    # requests; tools and tests may send "Authorization: Bearer <session token>" instead.
+    session_cookie_name: str = "ooc_session"
+    session_cookie_secure: bool = False  # set true when served over HTTPS
+    csrf_header_name: str = "X-CSRF-Token"
+    session_idle_timeout_s: float = 30 * 60
+    session_absolute_lifetime_s: float = 12 * 60 * 60
+    # Sign-in protection (Requirement 4.6 defaults).
+    login_lockout_threshold: int = 5
+    login_lockout_window_s: float = 15 * 60
+    login_lockout_duration_s: float = 15 * 60
+    login_rate_limit_per_minute: int = 20
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     log_level: str = "INFO"
@@ -49,6 +64,17 @@ class Settings(BaseSettings):
     max_upload_mb: int = 1024
     max_extracted_mb: int = 4096
     max_archive_members: int = 200_000
+
+    # AI model comparison / deployment (Requirements 17, 18). Automatic deployment is off by
+    # default and only ever deploys a candidate whose latest verdict is "improved".
+    model_similarity_tolerance_pct: float = 2.0
+    model_auto_deploy: bool = False
+    # Forecast training (Requirement 19): minimum stored samples and completed simulations,
+    # and the forecast horizon.
+    forecast_min_samples: int = 200
+    forecast_min_simulations: int = 2
+    forecast_horizon_s: float = 30.0
+    forecast_interval_s: float = 5.0
 
     @property
     def data_path(self) -> Path:

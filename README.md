@@ -38,16 +38,50 @@ and Node.js 20+ (tested 24.16). Node is only needed when the dashboard must be (
 
 | Command (in the project folder) | What it does |
 |---|---|
-| `start.cmd` | backend + simulator, local only, opens the browser |
-| `start.cmd --lan` | also reachable from phones/laptops on the same Wi-Fi; prints the address and an operator token |
-| `start.cmd --no-sim` | backend only (a real ESP32 provides data) |
+| `start.cmd` | backend only, local only, opens the browser. Simulations run **inside the backend** (hosted engine) |
+| `start.cmd --lan` | also reachable from phones/laptops on the same Wi-Fi; prints the address. People still sign in with an account. A device token is generated for devices unless `OOC_DEVICE_TOKENS` is set |
+| `start.cmd --external-sim` | also starts the separate simulator process (virtual ESP32 over HTTP) for hardware-parity testing |
+| `start.cmd --no-sim` | accepted for compatibility; the external simulator is off by default, so it changes nothing |
 | `start.cmd --port 8100` | use another port |
 | `start.cmd --rebuild` | force a fresh dashboard build |
-| `backend\.venv\Scripts\python tools\check_site.py` | checks a running dashboard (page, scripts, API, device, live data) |
+| `backend\.venv\Scripts\python tools\check_site.py` | checks a running dashboard (page, scripts, public API; with `OOC_CHECK_USERNAME` / `OOC_CHECK_PASSWORD` set it signs in and also checks the status API and the active simulation's series) |
 
-Only one copy runs per project folder. Running `start.cmd` again just opens the running dashboard.
+Only one copy runs per project folder. Running `start.cmd` again just opens the running dashboard (detected
+through `GET /health`).
 
 macOS/Linux: `./start.sh` with the same options.
+
+### First start: create the first administrator
+
+There is **no default account and no default password**. On the first start the launcher notices that no user
+exists and, in an interactive console, offers to create the administrator: it asks for a username and an
+email, then `python -m app.cli create-admin` asks for the password twice with hidden input. The password is
+never put on a command line or in the environment by the launcher.
+
+Other ways:
+
+```powershell
+# from the backend folder, any time
+cd backend
+.venv\Scripts\python -m app.cli create-admin --username alice --email alice@example.org
+# another administrator while one exists (the new account must change its password at first sign-in)
+.venv\Scripts\python -m app.cli create-admin --username bob --email bob@example.org --additional
+```
+
+For unattended installs (containers, scripted setup) set `OOC_INITIAL_ADMIN_USERNAME`,
+`OOC_INITIAL_ADMIN_EMAIL` and `OOC_INITIAL_ADMIN_PASSWORD` for the **first start only**. They are used only
+while no user exists, the account must change its password at first sign-in, and the password is never logged.
+Remove the password variable from `.env` afterwards. Passwords are 10 to 128 characters.
+
+Then open the dashboard and sign in. An administrator creates further accounts (role `member` or `admin`) and
+can reset passwords; see "Authentication" below.
+
+### Database backup before migrations
+
+Before a pending database migration the launcher copies the SQLite file to `data/backups/`
+(`organ_on_chip-YYYYmmdd-HHMMSS-<revision>.db`, last 5 kept). A fresh install has nothing to back up. The
+launcher cannot back up a non-SQLite `OOC_DATABASE_URL`; back that up with your database's own tools. A
+backend started by hand (`uvicorn`) runs the migration without this backup, so copy the file first.
 
 ### If you cannot see the dashboard
 
@@ -64,7 +98,8 @@ macOS/Linux: `./start.sh` with the same options.
 | "running scripts is disabled" in PowerShell | Use `start.cmd` and `npm.cmd`, which are not affected |
 | Start window: "already running" | It opens the running instance. Close the other start window first to restart |
 
-Logs are in `data/logs/` (`backend.log`, `simulator.log`, and `*.previous.log` from the last run).
+Logs are in `data/logs/` (`backend.log`, `simulator.log` only with `--external-sim`, and `*.previous.log` from
+the last run).
 
 ## Manual start (developers)
 
@@ -78,7 +113,11 @@ py -3.13 -m venv .venv
 .venv\Scripts\python -m app.config.validate ..\config\demo.yaml
 .venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
-# 2. simulator (second terminal, from the repository root)
+#    first administrator (once; asks for the password twice, hidden)
+.venv\Scripts\python -m app.cli create-admin --username alice --email alice@example.org
+
+# 2. (optional) external simulator, second terminal, from the repository root. Simulations normally run
+#    inside the backend, so this is only for hardware-parity testing. It posts as a device.
 backend\.venv\Scripts\python -m simulator.sensor_simulator.simulator
 
 # 3a. dashboard, development server (third terminal)
@@ -115,7 +154,40 @@ backend\.venv\Scripts\python tools\make_demo_dataset.py                         
 backend\.venv\Scripts\python tools\run_e2e.py --dataset data\demo_phenotypes.zip     # starts its own backend + simulator on :8010
 backend\.venv\Scripts\locust -f tests\performance\locustfile.py --host http://127.0.0.1:8000 --headless -u 20 -r 5 -t 60s
 ```
-The Postman collection is `postman/collection.json` (variable `baseUrl`).
+The Postman collection is `postman/collection.json` (variables `baseUrl`, `username`, `password`, `token`; run
+**Auth / Login** first, it stores the bearer token). The Locust file signs in once per simulated user with
+`OOC_LOAD_USERNAME` / `OOC_LOAD_PASSWORD`.
+
+## Sign-in, languages, simulations
+
+* **Sign in** with a username or email. A member can run and watch simulations and use the AI pages; an
+  administrator can also manage users, deploy or roll back AI models and see login history.
+* **Language**: English, Telugu (తెలుగు) and Hindi (हिन्दी), chosen on the login page or in Settings and remembered
+  per account. Numbers, units and identifiers never change with the language.
+  > **The Telugu and Hindi strings are machine-provided. They have not been reviewed by native speakers and
+  > must be reviewed before the system is shown to Telugu- or Hindi-speaking users.** English is the reference.
+  > Where a translation is missing the English text is shown.
+* **New simulation**: set initial, target, range and warning/critical values for the four parameters. The
+  values the form starts with are **provisional demonstration ranges** from `config/demo.yaml`, labelled as such
+  in the form. They are not biological recommendations and have not been validated for any cell type.
+* **Live monitoring**: one simulation runs at a time, hosted by the backend, producing SIMULATED readings that
+  go through the same ingestion, decision and safety path as device data.
+* **Event history**: every sign-in, simulation, adjustment, AI and safety event is written to an append-only
+  event log, searchable and exportable as CSV.
+
+## Adding a language
+
+1. Copy `frontend/src/i18n/locales/en.json` to `<code>.json` (for example `ta.json`) and translate every value.
+   Keep the keys, keep `{placeholders}` exactly as written.
+2. In `frontend/src/i18n/index.ts` import the file and add the code to the `Language` type,
+   `SUPPORTED_LANGUAGES` and `LOCALES` (plus its display name in the language selector). On the backend, add the code to
+   `SUPPORTED_LANGUAGES` in `backend/app/api/auth_routes.py` and `LANGUAGES` in
+   `backend/app/services/event_log_query.py` (stored preferences and CSV export validate against them).
+3. If the script needs a font, add the `@fontsource/noto-sans-<script>` package, import it in
+   `frontend/src/main.tsx` and add a `html[lang=<code>]` font-family rule in the stylesheet. Fonts are bundled;
+   nothing is loaded from a CDN.
+4. Run `npm.cmd test`. The key-parity test fails when a locale is missing a key or has an extra one.
+5. Have a native speaker review the strings before real use.
 
 ## Simulator page (animated closed loop)
 
@@ -152,8 +224,29 @@ Copy `config/system.example.yaml` to `config/system.yaml` and fill in verified v
 `automatic_control_enabled` are all in place. See `docs/hardware-matrix.md` and
 `docs/safety-and-validation.md`.
 
-## Security notes
+## Authentication
 
-Set `OOC_OPERATOR_TOKENS` and `OOC_DEVICE_TOKENS` in `.env` before running on a shared network. If no
-operator tokens are set, writes are allowed as `local-dev` and the dashboard shows "auth disabled". Never
-commit `.env` or `firmware/esp32/include/secrets.h`.
+Authentication is mandatory. Every `/api/v1` endpoint needs a signed-in user except a small public set:
+`POST /auth/login`, `GET /public/info`, `GET /simulation/scenario` and the device endpoints (telemetry,
+heartbeat, command poll and ack). `/health` and `/ready` are outside `/api/v1` and open.
+
+| Topic | Behaviour |
+|---|---|
+| Accounts | Username and email, unique ignoring case. Roles `admin` and `member`. The last active admin cannot be demoted or deactivated |
+| Passwords | 10 to 128 characters, stored as Argon2id hashes. An admin-created or reset password must be changed at first sign-in |
+| Sessions | Server-side. Idle timeout 30 min, absolute lifetime 12 h (`OOC_SESSION_IDLE_TIMEOUT_S`, `OOC_SESSION_ABSOLUTE_LIFETIME_S`). Only the SHA-256 digest of the token is stored |
+| Browser | HttpOnly, SameSite=Strict cookie `ooc_session`. State-changing requests must also send the session's CSRF token in `X-CSRF-Token`, otherwise 403. Set `OOC_SESSION_COOKIE_SECURE=true` behind HTTPS |
+| Scripts and tests | `Authorization: Bearer <token>` from `POST /auth/login` (no CSRF header needed) |
+| Lockout | 5 failed sign-ins within 15 min lock the account for 15 min (HTTP 423). More than 20 attempts per minute per address are refused (429). Unknown user and wrong password give the same 401 |
+| Login history | `auth_events`, visible to admins at `GET /auth/events` |
+| Devices | Unchanged. ESP32 and the external simulator use `X-Device-Token`, checked against `OOC_DEVICE_TOKENS` (`device_id:token,...`, `*` = any device) |
+| Old operator tokens | `OOC_OPERATOR_TOKENS` is **ignored**. If it is set, a warning event is recorded at startup |
+
+Never commit `.env` or `firmware/esp32/include/secrets.h`. Set `OOC_DEVICE_TOKENS` before connecting real
+devices over a network.
+
+## Not a medical device
+
+This is a research prototype. It is not a medical device, not clinically validated and not for diagnosis or
+patient care. Simulated data are always labelled. The parameter ranges shipped in the configuration are
+provisional demonstration values with no biological basis, and AI forecasts and recommendations are advisory.

@@ -543,6 +543,9 @@ def train(cfg: TrainingConfig, loaded: LoadedDataset, out_dir: Path, dataset_nam
                 "feature_columns": feature_columns, "column_roles": roles, "target": target_name,
                 "classes": cm_labels if task == "classification" else None, "image_size": cfg.image_size}
     joblib.dump(artifact, out_dir / "model.joblib", compress=3)
+    # The held-out split, kept so a later candidate-vs-active comparison uses the same rows
+    # the metrics above were computed on (app.ml.comparison).
+    joblib.dump({"X": X_test, "y": np.asarray(y_test)}, out_dir / "holdout.joblib", compress=3)
     result.update({
         "algorithm": algo, "algorithm_params": {k: to_jsonable(v) for k, v in est.get_params().items()
                                                  if isinstance(v, (int, float, str, bool, type(None)))},
