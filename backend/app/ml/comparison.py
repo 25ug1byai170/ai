@@ -150,6 +150,9 @@ def _predict(model_dir: str, X: pd.DataFrame, task: str) -> np.ndarray:
 
 def evaluate_pair(candidate: ModelInfo, active: ModelInfo | None, tolerance_pct: float) -> Evaluation:
     """Evaluate ``candidate`` and ``active`` on the candidate's validation split."""
+    if candidate.task not in PRIMARY:
+        # Clustering (or any task without a supervised target) has no comparable primary metric.
+        return _not_comparable(candidate, tolerance_pct, "task_not_supported")
     if active is None:
         reason = "no_active_model"
     elif candidate.task != active.task:

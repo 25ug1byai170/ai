@@ -119,10 +119,12 @@ def maybe_broken_settings(draw) -> dict:
         p = s[name]
         field = draw(st.sampled_from(REQUIRED))
         if kind == "scale":
-            p[field] = p[field] + draw(st.floats(-span, span, allow_nan=False, allow_infinity=False))
+            if field in p:
+                p[field] = p[field] + draw(st.floats(-span, span, allow_nan=False, allow_infinity=False))
         elif kind == "swap":
             other = draw(st.sampled_from(REQUIRED))
-            p[field], p[other] = p[other], p[field]
+            if field in p and other in p:
+                p[field], p[other] = p[other], p[field]
         elif kind == "drop_field":
             p.pop(field, None)
         elif kind == "bad_value":

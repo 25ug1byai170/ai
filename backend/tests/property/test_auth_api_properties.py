@@ -97,10 +97,24 @@ def test_property_3_credentials_never_leak(app_client, core):
 
 
 # --------------------------------------------------------------------------- Properties 6 and 7
+def _walk(routes):
+    """Flatten routes; FastAPI >= 0.16x keeps included routers as wrappers (``original_router``).
+
+    The app's routers carry their prefix themselves and are included without an extra prefix,
+    so the original route paths are the served paths.
+    """
+    for route in routes:
+        inner = getattr(route, "original_router", None)
+        if inner is not None:
+            yield from _walk(inner.routes)
+        else:
+            yield route
+
+
 def api_routes(app):
     """(method, path template) for every /api/v1 route outside the public set."""
     out = []
-    for route in app.routes:
+    for route in _walk(app.routes):
         if isinstance(route, APIRoute) and route.path.startswith("/api/v1"):
             for m in sorted(route.methods - {"HEAD", "OPTIONS"}):
                 probe = re.sub(r"\{[^}]+\}", "x", route.path)

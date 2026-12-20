@@ -171,8 +171,14 @@ class SimulationEngine:
 
     # ------------------------------------------------------------------ public
     def current_simulation_id(self) -> str | None:
-        run = self._run
-        return run.simulation_id if run is not None else None
+        """Id of the active (running or paused) simulation, read from the store.
+
+        Not taken from the cached run: before the engine's first tick of a new simulation the
+        cache is empty or still holds the previous run, and commands issued then must still be
+        linked to the new simulation (Requirement 11.6).
+        """
+        sim = self.simulations.active()
+        return sim["id"] if sim is not None else None
 
     def set_fault(self, scenario: str | None, target: str | None = None, *,
                   drift_per_minute: float | None = None) -> dict | None:
@@ -305,10 +311,12 @@ class SimulationEngine:
 
     # ------------------------------------------------------------------ faults
     def _require_run(self) -> _Run:
-        if self._run is None:
-            sim = self.simulations.active()
-            if sim is None or sim["status"] not in ("running", "paused"):
-                raise SimulationEngineError(409, "no_active_simulation", "No simulation is active.")
+        sim = self.simulations.active()
+        if sim is None or sim["status"] not in ("running", "paused"):
+            raise SimulationEngineError(409, "no_active_simulation", "No simulation is active.")
+        # The cached run may belong to a simulation that ended before the next tick; a fault
+        # must attach to the active simulation, not to that stale run.
+        if self._run is None or self._run.simulation_id != sim["id"]:
             self._run = self._build(sim)
         return self._run
 

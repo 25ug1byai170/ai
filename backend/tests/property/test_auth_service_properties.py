@@ -23,7 +23,9 @@ _n = itertools.count(1)
 @pytest.fixture(scope="module")
 def svc():
     db = fresh_db()
-    yield AuthService(db, hasher=FAST_HASHER, idle_timeout_s=600, absolute_lifetime_s=3600)
+    # 100+ sign-ins share one address and one fixed clock; lift the per-minute limit for this module.
+    yield AuthService(db, hasher=FAST_HASHER, idle_timeout_s=600, absolute_lifetime_s=3600,
+                      rate_limit_per_minute=1_000_000)
     db.dispose()
 
 
